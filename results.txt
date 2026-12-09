@@ -1,0 +1,48 @@
+======================================================================
+GAME I  (nominal SNR = 14.0 dB)
+Accuracy matrix (rows T: ['GEN-64', 'GEN-128', 'GEN-256', 'CONV'] ; cols J: ['off', 'INR 0 dB', 'INR 5 dB', 'INR 10 dB'])
+[[0.753 0.732 0.689 0.578]
+ [0.826 0.803 0.755 0.631]
+ [0.879 0.854 0.803 0.67 ]
+ [0.95  0.947 0.746 0.106]]
+U_T:
+[[0.748 0.727 0.684 0.573]
+ [0.816 0.793 0.745 0.621]
+ [0.859 0.834 0.783 0.65 ]
+ [0.87  0.867 0.666 0.026]]
+U_J:
+[[ 0.247  0.218  0.161  0.072]
+ [ 0.174  0.147  0.095  0.019]
+ [ 0.121  0.096  0.047 -0.02 ]
+ [ 0.05   0.003  0.104  0.544]]
+Pure NE: []
+NE  x= {'GEN-64': np.float64(0.0), 'GEN-128': np.float64(0.0), 'GEN-256': np.float64(0.7778), 'CONV': np.float64(0.2222)}  y= {'off': np.float64(0.9828), 'INR 0 dB': np.float64(0.0), 'INR 5 dB': np.float64(0.0), 'INR 10 dB': np.float64(0.0172)}  U_T=0.8554 U_J=0.1052  E[acc]=0.8888
+Transmitter maximin (security) strategy: {'GEN-64': np.float64(0.0), 'GEN-128': np.float64(-0.0), 'GEN-256': np.float64(1.0), 'CONV': np.float64(0.0)} value=0.6500
+Number of NE across SNR sweep (min,max): 1 1
+Jam-cost sensitivity E[acc]: [0.67  0.67  0.889 0.905 0.922 0.95  0.95 ]
+======================================================================
+GAME II (p_crit=0.30, q_good=0.60)
+Ex-ante U_T:
+[[0.804 1.071 0.961 1.228]
+ [1.077 1.256 1.136 1.316]
+ [0.904 1.096 0.969 1.161]
+ [1.176 1.282 1.144 1.249]]
+Ex-ante U_R:
+[[0.842 1.091 0.973 1.223]
+ [1.148 1.324 1.202 1.379]
+ [1.02  1.227 1.107 1.314]
+ [1.326 1.46  1.336 1.469]]
+Pure BNE: [('(L|R,H|C)', '(ver|G,ver|B)')]
+   U_T=1.3161 U_R=1.3786 E[acc]=0.7384
+BNE x= {'(L|R,H|C)': 1.0}  y= {'(ver|G,ver|B)': 1.0}  U_T=1.3161 U_R=1.3786
+   interim (type-wise) optimality check: True
+Team optimum: T=(H|R,H|C) R=(acc|G,ver|B)  sum=2.7415  (U_T=1.2818,U_R=1.4598, acc=0.8082)
+   price of anarchy (sum welfare ratio, pure BNE (L|R,H|C),(ver|G,ver|B)) = 1.0174
+Regime labels: {'T(L|R,H|C) R(ver|G,ver|B)': 0, 'T(H|R,H|C) R(acc|G,ver|B)': 1}
+Fraction of grid with no pure BNE: 0.000 ; with >1: 0.101
+--- per-state accuracy / confident-hallucination rate under profiles ---
+BNE (welfare-best) {'routine/good': (0.757, 0.015), 'routine/bad': (0.623, 0.023), 'critical/good': (0.884, 0.003), 'critical/bad': (0.724, 0.007)}
+always-L, always-accept {'routine/good': (0.741, 0.156), 'routine/bad': (0.519, 0.289), 'critical/good': (0.741, 0.156), 'critical/bad': (0.519, 0.289)}
+always-H, always-accept {'routine/good': (0.864, 0.034), 'routine/bad': (0.6, 0.1), 'critical/good': (0.864, 0.034), 'critical/bad': (0.6, 0.1)}
+always-L, verify-when-bad {'routine/good': (0.741, 0.156), 'routine/bad': (0.623, 0.023), 'critical/good': (0.741, 0.156), 'critical/bad': (0.623, 0.023)}
+Weight sweep (w, acc, T-idx, R-idx, #pureBNE): [(np.float64(1.0), np.float64(0.808), ('H', 'H'), ('acc', 'ver'), 2), (np.float64(3.0), np.float64(0.738), ('L', 'H'), ('ver', 'ver'), 1), (np.float64(5.0), np.float64(0.738), ('L', 'H'), ('ver', 'ver'), 1), (np.float64(7.0), np.float64(0.738), ('L', 'H'), ('ver', 'ver'), 1), (np.float64(9.0), np.float64(0.738), ('L', 'H'), ('ver', 'ver'), 1), (np.float64(11.0), np.float64(0.738), ('L', 'H'), ('ver', 'ver'), 1)]

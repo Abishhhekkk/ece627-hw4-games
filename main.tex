@@ -1,0 +1,414 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx,booktabs,array,multirow,float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Acc}{\mathcal{A}}
+\newcommand{\sigm}{\varsigma}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,numbers=left,numberstyle=\tiny,
+        frame=single,columns=fullflexible,keepspaces=true}
+
+\title{\textbf{ECE 627/527 -- Homework 4}\\[2pt]
+Game-Theoretic Formulation of Project 5:\\
+Mission-Aware Generative Semantic Communications for UAV/NTN Systems}
+\author{Abishek \\ ECE 627/527, Fall 2026 \\ University of Massachusetts Amherst}
+\date{December 8, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+My course project (Assignment~5) designs a task-oriented, generative semantic communication
+link between a UAV and a LEO satellite/ground receiver. The link adapts how much semantic
+information (the number of channel symbols $k$ carrying a task-conditioned latent) it sends and
+how the receiver treats the generated content. This homework re-casts the same problem as two
+games: (I)~a \emph{non-cooperative, complete-information} game between the UAV semantic
+transmitter and a jammer, and (II)~a \emph{Bayesian} game between the transmitter and a
+generative receiver with private information (mission priority at the transmitter, channel
+quality at the receiver). Both are solved numerically in Python (support enumeration for
+equilibria, linear programming for security levels). Game~I has no pure Nash equilibrium and a
+unique mixed equilibrium; Game~II has a unique pure Bayes--Nash equilibrium that deviates
+slightly from the team optimum. Code is included in the appendix and linked below.
+\end{abstract}
+
+\paragraph{Code link.} \url{https://github.com/<your-username>/ece627-hw4-games}
+\ (replace with your repository; the full source is also reproduced in Appendix~\ref{app:code}).
+
+\tableofcontents
+
+%======================================================================
+\section{Common Setting, Notation, and Assumptions}\label{sec:common}
+%======================================================================
+\subsection{Underlying problem}
+A UAV observes a scene (CIFAR-10-like 10-class mission task, $d=3072$ real source dimensions)
+and sends a task-conditioned latent over a UAV--LEO link to a receiver that must output a mission
+decision. The semantic encoder uses $k$ complex channel symbols per image (the bandwidth ratio is
+$\rho=2k/d$); the receiver uses a generative prior to recover task-relevant content when the
+received signal is weak. The project objective is
+\begin{equation}\label{eq:proj}
+\max_{k,\ \text{receiver policy}}\ \ \Acc(k,\gamma) - \lambda\,\frac{k}{k_{\rm ref}}
+\quad\text{s.t. } k\le k_{\max},\ \ \Acc\ge\Acc_{\min},
+\end{equation}
+where $\Acc$ is task accuracy, $\gamma$ the effective SNR, and $\lambda$ prices bandwidth, airtime
+(latency) and transmit energy, which all scale linearly with $k$ at fixed transmit power.
+The games below keep this structure but make the decision makers \emph{strategic}.
+
+\subsection{Task-accuracy model (surrogate)}
+\textbf{Important simplification.} Accuracy values are produced by a parametric surrogate whose
+shape mimics published DeepJSCC / generative-semantic-communication behaviour (graceful
+degradation for learned links, a cliff for conventional JPEG+LDPC, saturation in $k$). It is
+\emph{not} measured from my trained networks, so the numbers below are illustrative. The code
+isolates it in two functions (\texttt{acc\_gen}, \texttt{acc\_conv}); replacing them with
+interpolators over the measured accuracy table of the final project reruns every result.
+With logistic $\sigm(x)=1/(1+e^{-x})$, chance level $a_0=0.1$, and SNR $\gamma$ in dB:
+\begin{align}
+\Acc_{\rm gen}(k,\gamma) &= a_0 + \big(A_\infty(k)-a_0\big)\,\sigm\!\Big(\tfrac{\gamma-\gamma_g}{w_g}\Big),
+\quad A_\infty(k)=0.92-0.30\,e^{-k/90},\ \gamma_g=0\,\text{dB},\ w_g=4\,\text{dB},\label{eq:agen}\\
+\Acc_{\rm conv}(\gamma) &= a_0 + (A_c-a_0)\,\sigm\!\Big(\tfrac{\gamma-\gamma_c}{w_c}\Big),
+\quad A_c=0.95,\ \gamma_c=7\,\text{dB},\ w_c=0.7\,\text{dB}.\label{eq:aconv}
+\end{align}
+$A_\infty(k)$ rises from $0.77$ ($k{=}64$) to $0.90$ ($k{=}256$): the generative receiver
+reconstructs well at low rate but is capped below the near-lossless conventional pipeline
+($A_c=0.95$, but using $k_{\rm conv}=1024$ symbols). Figure~\ref{fig:surr} shows both curves.
+\begin{figure}[H]\centering
+\includegraphics[width=.8\linewidth]{figs/surrogate.pdf}
+\caption{Surrogate task accuracy: graceful generative links versus the conventional cliff.}\label{fig:surr}
+\end{figure}
+
+\subsection{Notation summary}
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}\toprule
+Symbol & Meaning\\\midrule
+$\Acc(\cdot)$ & task accuracy (probability of correct mission decision)\\
+$k$, $k_{\rm ref}=1024$ & channel symbols per image; normalising rate\\
+$\gamma_0$, $\gamma_{\rm eff}$ & nominal and effective SNR (dB)\\
+$\lambda$ & price of normalised rate (latency/energy/bandwidth)\\
+$N,\ S_i,\ u_i$ & player set, strategy set, payoff of player $i$\\
+$x,\,y$ & mixed strategies of transmitter / opponent\\
+$\Theta,\ \mathcal S$ & transmitter type set (mission priority), receiver type set (channel state)\\
+$p,\ q$ & $P(\theta{=}\text{Critical})$, $P(s{=}\text{Good})$\\
+$w_\theta$ & mission weight of type $\theta$\\
+$v\in\{0,1\}$ & verification indicator (receiver chooses \textsc{ver})\\
+\bottomrule\end{tabular}\end{center}
+
+%======================================================================
+\section{Part I -- Game Selection (10 points)}
+%======================================================================
+I chose a \textbf{non-cooperative game with complete information} (Game~I) and a
+\textbf{Bayesian game} (Game~II). Cooperative games were not selected because, with two
+subsystems and transferable utility, the grand coalition is trivially stable and the Shapley
+value merely splits a surplus; the interesting content of the project lies in \emph{conflicting}
+incentives and \emph{private information}. (The team-optimal profile still appears as a benchmark
+in Game~II.)
+
+\begin{center}\small
+\begin{tabular}{@{}p{3.3cm}p{5.6cm}p{5.6cm}@{}}\toprule
+ & \textbf{Game I (non-cooperative)} & \textbf{Game II (Bayesian)}\\\midrule
+Players & UAV transmitter $T$, jammer $J$ & UAV transmitter $T$, generative receiver $R$\\
+Timing & simultaneous, static (one-shot per transmission block) & simultaneous, static; types drawn first by nature\\
+Information & complete: payoffs and strategy sets common knowledge; actions unobserved (imperfect information about moves) & incomplete: $\theta$ private to $T$, $s$ private to $R$; common prior $(p,q)$\\
+Objectives & strictly opposed in mission damage, but jammer pays energy (general-sum) & partially aligned (both want task success) but $T$ pays rate, $R$ pays delay\\
+Why it fits the project & NTN links face intentional/unintentional interference; tests robustness of the semantic-rate controller & the project's controller adapts to \emph{mission priority} and \emph{channel quality}, which are exactly private signals; models hallucination verification\\
+Solution concept & Nash equilibrium (mixed) & Bayes--Nash equilibrium (BNE)\\\bottomrule
+\end{tabular}\end{center}
+
+Both games describe the same decision: \emph{how much semantic information to send and how much
+to trust the generative prior}, but they differ in who is the adversary of the rate controller
+(an external jammer versus incomplete information inside the system).
+
+%======================================================================
+\section{Part II -- Game I: Transmitter versus Jammer (Non-Cooperative)}
+%======================================================================
+\subsection{(a) Players and objectives}
+\begin{itemize}
+\item \textbf{Transmitter $T$} (UAV semantic encoder with rate controller): maximises mission accuracy net of communication cost.
+\item \textbf{Jammer $J$} (hostile or strong co-channel interferer on the UAV--LEO link): maximises mission degradation net of its own energy.
+\end{itemize}
+
+\subsection{(b) Strategies}
+\textbf{Transmitter:} $S_T=\{\text{G64},\text{G128},\text{G256},\text{CONV}\}$ with $k=(64,128,256,1024)$.
+G$k$ is the generative semantic link with $k$ channel symbols; CONV is the conventional
+JPEG+LDPC fallback (``send more bits''). These cover the project's adaptive rate levels plus its
+required conventional baseline.\\
+\textbf{Jammer:} $S_J=\{\text{off},\,0,\,5,\,10\ \text{dB INR}\}$, i.e.\ interference-to-noise
+ratio $\iota_j\in\{0,\,1,\,3.16,\,10\}$ (linear), with energy costs $c_J=(0,\,0.05,\,0.15,\,0.35)$.
+Discretising to four levels keeps the strategic form small while exposing the two features that
+drive the result: graceful degradation of learned links versus the cliff of the conventional link.
+Mixed strategies $x\in\Delta(S_T)$, $y\in\Delta(S_J)$ are allowed.
+
+\subsection{(c) Game representation}
+Strategic (normal) form
+\[
+\Gamma_{\rm I}=\big(N=\{T,J\},\ (S_T,S_J),\ (u_T,u_J)\big),\qquad
+u_i(x,y)=x^\top U_i\, y,
+\]
+with $U_T,U_J\in\R^{4\times4}$ given below. Effective SNR under jammer action $j$ is
+\begin{equation}
+\gamma_{\rm eff}(j)=\gamma_0-10\log_{10}\!\big(1+\iota_j\big),\qquad \gamma_0=14\ \text{dB}.
+\end{equation}
+
+\subsection{(d) Payoff functions}
+For $i\in S_T$ (rate $k_i$) and $j\in S_J$, let $\Acc_{ij}=\Acc_i(\gamma_{\rm eff}(j))$ using
+\eqref{eq:agen}--\eqref{eq:aconv}. Then
+\begin{align}
+u_T(i,j) &= \Acc_{ij} - \lambda\,\frac{k_i}{k_{\rm ref}}, \qquad \lambda=0.08,\\
+u_J(i,j) &= (1-\Acc_{ij}) - c_J(j).
+\end{align}
+\textbf{Justification.} $u_T$ is the Lagrangian form of the project objective \eqref{eq:proj}: task
+utility minus a linear price on rate, because airtime (hence latency) and energy are proportional to
+$k$. $u_J$ rewards mission damage $1-\Acc$ (the jammer wins when the decision is wrong) and charges
+its transmit energy; the energy term makes the game \emph{general-sum}, i.e.\ not a pure
+minimax problem, and models a power-limited adversary. Table~\ref{tab:g1} lists the matrices.
+
+\begin{table}[H]\centering\small
+\caption{Game I at $\gamma_0=14$ dB. Rows: $T$; columns: $J$ (off / 0 / 5 / 10 dB INR).}\label{tab:g1}
+\begin{tabular}{@{}l cccc @{\hspace{14pt}} cccc @{\hspace{14pt}} cccc@{}}\toprule
+ & \multicolumn{4}{c}{Accuracy $\Acc_{ij}$} & \multicolumn{4}{c}{$U_T$} & \multicolumn{4}{c}{$U_J$}\\\midrule
+G64  &.753&.732&.689&.578 &.748&.727&.684&.573 &.247&.218&.161&.072\\
+G128 &.826&.803&.755&.631 &.816&.793&.745&.621 &.174&.147&.095&.019\\
+G256 &.879&.854&.803&.670 &.859&.834&.783&.650 &.121&.096&.047&$-$.020\\
+CONV &.950&.947&.746&.106 &.870&.867&.666&.026 &.050&.003&.104&.544\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{(e) Solution and analysis}
+\paragraph{Existence.} $\Gamma_{\rm I}$ is a finite game, so a (possibly mixed) Nash equilibrium
+exists (Nash, 1950). A profile $(x^\star,y^\star)$ is a NE if $x^{\star\top}U_Ty^\star\ge x^\top U_Ty^\star$ for all $x$ and
+$x^{\star\top}U_Jy^\star\ge x^{\star\top}U_Jy$ for all $y$.
+
+\paragraph{No pure NE (best-response cycle).} From Table~\ref{tab:g1}:
+$J$=off $\Rightarrow$ $T$ plays CONV (.870 vs .859); CONV $\Rightarrow$ $J$ plays 10 dB (.544);
+10 dB $\Rightarrow$ $T$ plays G256 (.650); G256 $\Rightarrow$ $J$ plays off (.121); and the cycle repeats.
+Hence the equilibrium is mixed.
+
+\paragraph{Methodology.} I enumerate all equal-size supports $(I,J)$, solve the two indifference
+linear systems (each player is indifferent over the opponent's support), discard solutions with negative
+probabilities, and keep those with no profitable deviation outside the support. This is exhaustive for
+nondegenerate bimatrix games; the same routine in \texttt{game\_analysis.py} is used for Game~II.
+
+\paragraph{Result.} The unique NE has supports $\{\text{G256},\text{CONV}\}\times\{\text{off},\,10\text{ dB}\}$.
+\begin{itemize}
+\item $J$ indifferent between off and 10 dB, with $x=P(\text{CONV})$:
+$0.121(1-x)+0.050x=-0.020(1-x)+0.544x\Rightarrow x^\star=\dfrac{0.141}{0.635}=\dfrac{2}{9}\approx0.222$.
+\item $T$ indifferent between G256 and CONV, with $y=P(\text{10 dB})$:
+$0.859(1-y)+0.650y=0.870(1-y)+0.026y\Rightarrow y^\star=\dfrac{0.011}{0.635}\approx0.0172$.
+\end{itemize}
+Therefore
+\[
+x^\star=(0,\,0,\,\tfrac{7}{9},\,\tfrac{2}{9}),\qquad y^\star\approx(0.983,\,0,\,0,\,0.017).
+\]
+Deviation check: against $y^\star$ the transmitter's pure payoffs are $0.745$ (G64), $0.813$ (G128),
+$0.855$ (G256), $0.855$ (CONV); against $x^\star$ the jammer's are $0.105$ (off), $0.075$ (0 dB),
+$0.060$ (5 dB), $0.105$ (10 dB). Strategies outside the supports are strictly worse, so
+$(x^\star,y^\star)$ is a NE (also confirmed numerically). Equilibrium values:
+$u_T^\star=0.8554$, $u_J^\star=0.1052$, expected accuracy $0.889$, expected normalised rate $0.417$.
+
+\paragraph{Interpretation.}
+\begin{enumerate}[label=(\roman*)]
+\item \emph{The conventional pipeline is a liability under strategic interference.} Its cliff makes
+it the jammer's favourite target, so the transmitter can use it only 22\% of the time.
+\item \emph{Security level versus equilibrium.} The transmitter's maximin (worst-case) strategy is pure
+G256 with value $0.650$ (computed by LP), much lower than the equilibrium value $0.855$: a
+power-limited jammer is rarely worth fearing at full strength, and hedging against the worst case
+would waste $0.205$ utility.
+\item \emph{Generative links are robust.} G256 loses only $0.21$ accuracy under 10 dB INR whereas CONV
+collapses to chance, supporting the project's claim that graceful, prior-assisted decoding is preferable at
+low effective SNR.
+\end{enumerate}
+
+\paragraph{Sweeps.} Figure~\ref{fig:g1sweep} shows the NE as $\gamma_0$ varies from 2 to 24 dB; the NE was unique at
+every grid point. At low SNR the jammer's best response is the strongest level (the conventional
+link cannot work anyway); around $10$--$17$ dB the equilibrium mixes, with the transmitter splitting between
+G256 and CONV; above $\approx17$ dB jamming no longer pays and G256 is played with probability one.
+Figure~\ref{fig:g1jam} varies the jammer's cost: with free jamming the NE accuracy is $0.67$; at the nominal cost it is $0.89$; once
+the cost scale reaches $\approx2.5$ the jammer is deterred and the transmitter safely uses CONV
+($0.95$).
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{figs/game1_sweep.pdf}
+\caption{Game~I equilibrium versus nominal SNR: (a) transmitter mixture, (b) jammer mixture, (c) outcomes.}\label{fig:g1sweep}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=.8\linewidth]{figs/game1_jamcost.pdf}
+\caption{Effect of the jammer's energy cost (scale factor on $c_J$) at $\gamma_0=14$ dB.}\label{fig:g1jam}
+\end{figure}
+
+%======================================================================
+\section{Part II -- Game II: Transmitter versus Generative Receiver (Bayesian)}
+%======================================================================
+\subsection{(a) Players and objectives}
+\begin{itemize}
+\item \textbf{Transmitter $T$} (UAV): knows the \emph{mission priority} $\theta\in\Theta=\{\text{Routine},\text{Critical}\}$
+(it senses the scene), unknown to $R$. Objective: weighted task utility minus its own rate/energy cost.
+\item \textbf{Receiver $R$} (LEO/ground node with the generative prior): knows the \emph{channel state}
+$s\in\mathcal S=\{\text{Good},\text{Bad}\}$ (it estimates CSI), unknown to $T$ at transmit time. Objective:
+weighted task utility minus the delay cost of verification.
+\end{itemize}
+Types are independent with common prior $P(\theta{=}\text{C})=p=0.3$, $P(s{=}\text{G})=q=0.6$.
+
+\subsection{(b) Strategies}
+\textbf{Actions.} $T$ picks a semantic rate $a_T\in\{\text{L},\text{H}\}$ with $k=64$ or $256$ symbols.
+$R$ picks a decoding policy $a_R\in\{\text{ACC},\text{VER}\}$: \textsc{acc} accepts the generated
+content directly; \textsc{ver} runs a confidence check and requests a retransmission that is
+combined with the first (SNR gain $\Delta=3$ dB, suppressing confident hallucinations by factor
+$\rho_h=0.1$). \textsc{ver} is the project's fallback/verification mechanism.\\
+\textbf{Strategies} are type-contingent maps: $\sigma_T:\Theta\to\{\text{L},\text{H}\}$ written
+$(a|\text{R},a|\text{C})$ and $\sigma_R:\mathcal S\to\{\text{ACC},\text{VER}\}$ written $(b|\text{G},b|\text{B})$,
+so each player has $2^2=4$ pure strategies.
+
+\emph{Modelling assumption.} $R$'s accept/verify policy is provisioned in advance as a
+configured confidence rule, so the players choose simultaneously. (If $R$ observed $k$ before
+deciding, the game would become a signalling game; see Part III.)
+
+\subsection{(c) Game representation}
+Bayesian game
+\[
+\Gamma_{\rm II}=\big(N=\{T,R\},\ \Theta\times\mathcal S,\ (A_T,A_R),\ \pi,\ (u_T,u_R)\big),\qquad
+\pi(\theta,s)=\pi_\Theta(\theta)\,\pi_{\mathcal S}(s),
+\]
+with $\pi_\Theta=(1-p,p)$, $\pi_{\mathcal S}=(1-q\to \text{B},\,q\to\text{G})$. Because every type has positive probability, the BNE of
+$\Gamma_{\rm II}$ coincides with the Nash equilibria of its ex-ante strategic form with $4\times4$ payoff
+matrices $\bar U_i(\sigma_T,\sigma_R)=\E_{\theta,s}[u_i]$ (Harsanyi's agent/normal-form equivalence).
+
+\subsection{(d) Payoff functions}
+Let $v=\mathbb 1[a_R=\text{VER}]$, $\gamma_s\in\{12,\,2\}$ dB for $s\in\{\text{G},\text{B}\}$, and
+$k\in\{64,256\}$. Accuracy and confident-hallucination rate are
+\begin{align}
+\Acc &= \Acc_{\rm gen}(k,\ \gamma_s+\Delta v),\\
+h &= \xi_k\,\rho_h^{\,v}\,(1-\Acc),\qquad \xi_{64}=0.6,\ \xi_{256}=0.25,\\
+\mathcal U(k,s,v) &= \Acc-\eta\,h,\qquad \eta=1,
+\end{align}
+where $\xi_k$ is the fraction of errors that are \emph{confident} (undetected) hallucinations: lower $k$
+leaves more to the generative prior, hence larger $\xi_k$. The payoffs are
+\begin{align}
+u_T(a_T,a_R;\theta,s) &= w_\theta\,\mathcal U(k,s,v)-\lambda_T\,\tfrac{k}{256}\,(1+v),\\
+u_R(a_T,a_R;\theta,s) &= w_\theta\,\mathcal U(k,s,v)-\lambda_R\,v,
+\end{align}
+with $w_{\rm R}=1$, $w_{\rm C}=4$ (an error on a critical event is four times as costly),
+$\lambda_T=0.15$, $\lambda_R=0.08$.
+\textbf{Justification.} The mission-weighted utility is common to both players (they share the mission), but the
+\emph{costs are private}: $T$ pays for symbols (and pays twice when a retransmission is requested), $R$ pays
+the latency of verification. Thus $T$ under-provisions rate and $R$ over-verifies relative to the team
+optimum, a standard externality that makes the game non-trivial. The hallucination penalty $\eta h$ turns
+the project's ``plausible but wrong'' failure mode into a payoff term.
+
+\begin{table}[H]\centering\small
+\caption{Game II ex-ante payoffs at $p=0.3$, $q=0.6$. Rows: $\sigma_T=(a|\text{R},a|\text{C})$; columns:
+$\sigma_R=(b|\text{G},b|\text{B})$ (A=\textsc{acc}, V=\textsc{ver}).}\label{tab:g2}
+\begin{tabular}{@{}l cccc @{\hspace{18pt}} cccc@{}}\toprule
+ & \multicolumn{4}{c}{$\bar U_T$} & \multicolumn{4}{c}{$\bar U_R$}\\
+ & AA & AV & VA & VV & AA & AV & VA & VV\\\midrule
+LL & .804 & 1.071 & .961 & 1.228 & .842 & 1.091 & .973 & 1.223\\
+LH & 1.077 & 1.256 & 1.136 & \textbf{1.316} & 1.148 & 1.324 & 1.202 & \textbf{1.379}\\
+HL & .904 & 1.096 & .969 & 1.161 & 1.020 & 1.227 & 1.107 & 1.314\\
+HH & 1.176 & 1.282 & 1.144 & 1.249 & 1.326 & 1.460 & 1.336 & 1.469\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{(e) Solution and analysis}
+\paragraph{Solution concept.} Bayes--Nash equilibrium: each type of each player best-responds to the
+opponent's type-contingent strategy given its \emph{interim} beliefs, i.e.\
+$\sigma_T^\star(\theta)\in\argmax_{a}\ \E_s[\,u_T(a,\sigma_R^\star(s);\theta,s)\,]$ and
+$\sigma_R^\star(s)\in\argmax_{b}\ \E_\theta[\,u_R(\sigma_T^\star(\theta),b;\theta,s)\,]$.
+
+\paragraph{Methodology.} I build the four-by-four ex-ante bimatrix (Table~\ref{tab:g2}), enumerate all
+pure and mixed equilibria by support enumeration, and then verify interim optimality type by type.
+
+\paragraph{Result.} There is a \emph{unique} BNE, in pure strategies:
+\[
+\sigma_T^\star=(\text{L}\,|\,\text{Routine},\ \text{H}\,|\,\text{Critical}),\qquad
+\sigma_R^\star=(\text{VER}\,|\,\text{Good},\ \text{VER}\,|\,\text{Bad}).
+\]
+Interim check (expectations over the other player's type, at the BNE):
+\begin{center}\small\begin{tabular}{@{}lcc@{\hspace{20pt}}lcc@{}}\toprule
+$T$ type & L & H & $R$ type & ACC & VER\\\midrule
+Routine & \textbf{0.611} & 0.516 & Good & 1.406 & \textbf{1.497}\\
+Critical & 2.668 & \textbf{2.962} & Bad & 0.760 & \textbf{1.201}\\\bottomrule\end{tabular}\end{center}
+So the critical transmitter spends the extra rate, the routine transmitter economises, and the receiver
+verifies even on a good channel, because the critical events (weight 4) make a missed hallucination
+costly. Equilibrium payoffs: $\bar U_T=1.316$, $\bar U_R=1.379$, expected accuracy $0.738$.
+
+\paragraph{Cooperative benchmark and cost of non-cooperation.} The profile maximising
+$\bar U_T+\bar U_R$ is $\sigma_T=(\text{H},\text{H})$, $\sigma_R=(\text{ACC}|\text{G},\text{VER}|\text{B})$ with
+sum $2.742$ (accuracy $0.808$), versus $2.695$ at the BNE: a welfare loss of $0.047$ ($1.7\%$),
+but a $7$-point drop in average accuracy. It is not an equilibrium: $R$ prefers VV to AV against $T{=}$HH ($1.469$ vs $1.460$),
+and $T$ then prefers to drop rate on routine traffic. Table~\ref{tab:g2prof} shows that
+accuracy and confident-hallucination rate at the BNE are much better than with the naive
+\emph{always-accept} policies.
+
+\begin{table}[H]\centering\small
+\caption{Accuracy / confident-hallucination rate $h$ per state.}\label{tab:g2prof}
+\begin{tabular}{@{}lcccc@{}}\toprule
+Profile & Routine/Good & Routine/Bad & Critical/Good & Critical/Bad\\\midrule
+BNE (L$|$R,H$|$C; VER,VER) & .757 / .015 & .623 / .023 & .884 / .003 & .724 / .007\\
+Always L, always ACC & .741 / .156 & .519 / .289 & .741 / .156 & .519 / .289\\
+Always H, always ACC & .864 / .034 & .600 / .100 & .864 / .034 & .600 / .100\\
+Always L, VER when Bad & .741 / .156 & .623 / .023 & .741 / .156 & .623 / .023\\\bottomrule\end{tabular}\end{table}
+
+\paragraph{Regimes and sensitivity.} Figure~\ref{fig:g2reg} sweeps the priors $(p,q)$. Over most of the
+plane the BNE is the one above; when critical events are rare ($p\lesssim0.2$) and the channel is mostly good
+($q\gtrsim0.45$), the BNE moves to $\sigma_T=(\text{H},\text{H})$, $\sigma_R=(\text{ACC}|\text{G},\text{VER}|\text{B})$, which
+coincides with the team optimum (zero loss). A pure BNE existed at every grid point (multiple pure BNE at $10.1\%$ of points, where the
+figure shows the welfare-best one), and the welfare loss peaks near $0.11$ at the regime boundary. Figure~\ref{fig:g2w} varies the
+critical weight $w_{\rm C}$: for $w_{\rm C}\ge3$ the BNE accuracy settles at $0.738$ (the same profile), while
+accuracy on critical events stays high ($0.88$/$0.72$ in Good/Bad); average accuracy falls relative to $w_{\rm C}=1$ because the
+equilibrium sacrifices \emph{routine} accuracy to protect \emph{critical} accuracy.
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{figs/game2_regimes.pdf}
+\caption{Game~II over the priors: (a) welfare-best pure BNE; (b) welfare loss against the team optimum.}\label{fig:g2reg}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=.55\linewidth]{figs/game2_weight.pdf}
+\caption{Expected accuracy at the (welfare-best) BNE versus the critical-event weight.}\label{fig:g2w}
+\end{figure}
+
+%======================================================================
+\section{Part III -- Comparison (10 points)}
+%======================================================================
+\subsection{Differences in assumptions and solutions (5 points)}
+\begin{center}\small
+\begin{tabular}{@{}p{3.1cm}p{5.8cm}p{5.8cm}@{}}\toprule
+ & Game I & Game II\\\midrule
+Adversary / conflict & external, intentional (jammer) & internal, incentive misalignment from private costs\\
+Information & complete; uncertainty only from opponent's randomisation & incomplete; private $\theta$, $s$; solved with beliefs/priors\\
+Strategy object & mode choice $\in\{\text{G64..CONV}\}$ vs interference level & type-contingent policies (rate by priority, verify by channel)\\
+Equilibrium & mixed NE, unique; no pure NE; unpredictability is the point & pure BNE, unique at nominal priors; regime changes with $(p,q)$\\
+Key quantity & security level ($0.650$) vs NE value ($0.855$) & cost of non-cooperation (welfare loss $0.047$, accuracy $-7$ pts)\\
+Main message & prior-assisted learned links are robust; the conventional cliff is exploitable & verify/fallback is rational once errors are mission-weighted; mission priority should drive rate\\\bottomrule
+\end{tabular}\end{center}
+Both games prefer generative, mid-rate links to the extremes, but for different reasons: robustness
+to a worst-case opponent in Game~I, and mission-weighted hallucination control in Game~II.
+
+\subsection{Which is more suitable for the project (5 points)}
+\textbf{Game II (Bayesian) is more suitable.} (1) The project's required adaptive mechanism changes rate
+according to \emph{channel quality or mission priority}, which are precisely private signals held by
+different nodes; the Bayesian game makes this information asymmetry explicit, whereas Game~I assumes
+everything is common knowledge. (2) The project's hallucination/confidence/fallback requirement maps one-to-one onto
+the receiver's ACC/VER decision and the $\eta h$ penalty; Game~I has no counterpart. (3) The project has no
+adversary in its specification, so Game~I is a stress test (it shows when to prefer more bits over the prior:
+only when interference is absent or costly) rather than the base model.
+\textbf{Limitations.} Both games use a surrogate accuracy model, small action sets, and one-shot
+interaction. A natural extension is a sequential/signalling version of Game~II in which $R$ observes $k$ and infers the mission
+priority (here the BNE is separating, so $R$ would learn $\theta$ exactly), and a repeated game for time-varying channels. Plugging the measured accuracy table of the
+final system into \texttt{acc\_gen}/\texttt{acc\_conv} would make both games quantitatively predictive.
+
+%======================================================================
+\appendix
+\section{Reproducibility}
+Python 3 with \texttt{numpy}, \texttt{scipy}, \texttt{matplotlib}. Run
+\texttt{python3 game\_analysis.py}; it writes all figures to \texttt{figs/} and the numerical output
+(matrices, equilibria, checks) to \texttt{results.txt}. No random numbers are used, so results are deterministic.
+For Overleaf upload \texttt{main.tex}, \texttt{game\_analysis.py} and the \texttt{figs/} folder.
+
+\section{Source code}\label{app:code}
+\lstinputlisting[language=Python]{game_analysis.py}
+
+\end{document}
