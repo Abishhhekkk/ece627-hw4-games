@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ECE 627/527 – Homework 4
 
 Game-Theoretic Formulation of Project 5:
@@ -36,3 +37,6 @@ python3 game_analysis.py
 Abishek
 University of Massachusetts Amherst
 ECE 627/527 – Fall 2026
+=======
+# ece627-hw4-games
+>>>>>>> origin/main
